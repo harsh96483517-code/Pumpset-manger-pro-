@@ -28,8 +28,9 @@ jobs:
         with:
           packages: ''
 
-      - name: Install Android platform 37.1
-        run: sdkmanager 'platforms;android-37.1'
+      # NDK + CMake are needed because Glasmio is built from the vendored source (third_party/Glasmio).
+      - name: Install Android platform 37.1, NDK and CMake
+        run: sdkmanager 'platforms;android-37.1' 'ndk;27.1.12297006' 'cmake;3.22.1'
 
       - uses: gradle/actions/setup-gradle@v4
 
@@ -74,13 +75,13 @@ jobs:
             echo "- size: $(stat -c %s "$APK") bytes"
             echo "- download size (apkanalyzer): $($AZ apk download-size "$APK") bytes"
             echo
-            echo "### Biggest files (apkanalyzer, compressed bytes)"
+            echo "### Biggest files inside the APK (compressed bytes)"
             echo '```'
-            $AZ files list --compressed-size "$APK" 2>/dev/null | sort -k2 -n -r | head -25 || true
+            unzip -lv "$APK" | awk 'NR>3 && NF>=8 {print $3, $8}' | sort -n -r | head -25
             echo '```'
-            echo "### Biggest dex packages"
+            echo "### Symbol assets"
             echo '```'
-            $AZ dex packages --defined-only "$APK" 2>/dev/null | sort -k5 -n -r | head -15 || true
+            unzip -lv "$APK" | grep -E 'assets/' | awk '{c+=$3; u+=$1; n++} END {print n " files, " c " bytes compressed, " u " bytes raw"}'
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           ls -l app/build/outputs/mapping/release/ || true
