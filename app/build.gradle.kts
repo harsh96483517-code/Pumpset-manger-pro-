@@ -14,6 +14,12 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Phones are arm64 / arm32; x86 builds only matter for emulators. This drops ~2 MB of native code.
+        // Emulator/Chromebook build: ./gradlew assembleRelease -Pabis=arm64-v8a,armeabi-v7a,x86_64
+        ndk {
+            abiFilters += providers.gradleProperty("abis").orElse("arm64-v8a,armeabi-v7a").get()
+                .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        }
     }
 
     buildFeatures { compose = true }
