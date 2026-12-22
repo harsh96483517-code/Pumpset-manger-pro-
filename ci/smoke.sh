@@ -8,9 +8,12 @@ adb install -r "$APK" || { echo "install failed"; exit 1; }
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
+adb shell settings put global hide_error_dialogs 1
+adb shell settings put secure anr_show_background 0
+sleep 20  # let the freshly booted system settle
 
 # phone, small phone, tablet
-for profile in "phone:1080x2400:420" "small:720x1280:320" "tablet:1600x2560:320"; do
+for profile in "phone:1080x2400:420" "small:720x1280:320" "tablet:1200x1920:240"; do
   IFS=: read -r name size density <<<"$profile"
   adb shell wm size "$size"; adb shell wm density "$density"
   adb shell am force-stop "$PKG"; adb logcat -c
