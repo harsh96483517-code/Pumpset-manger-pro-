@@ -50,7 +50,7 @@ import io.github.neoruaa.glasmio.scaffold.rememberGlasmioFlingBehavior
 val LocalPageScrollSink = staticCompositionLocalOf<((ScrollableState) -> Unit)?> { null }
 
 /**
- * One screen: its own 4K wallpaper hosted by Glasmio (so every glass control refracts it), a pinned
+ * One screen: its own wallpaper hosted by Glasmio (so every glass control refracts it), a pinned
  * glass toolbar with a collapsing large title, ambient effects, and a scrolling list body.
  *
  * The wallpaper is recorded once into the host's layer and replayed behind the page. A readability

@@ -4,8 +4,8 @@ Offline native Android app for pump-set operators, built with Kotlin, Jetpack Co
 Glasmio 0.1.7 Liquid Glass framework.
 
 Customers, live pump timer, time calculator, bills (PDF / print / WhatsApp), payments, expenses,
-oil stock, reports (PDF / CSV) and JSON backup / restore. Every screen has its own 4K background
-(16 images in `app/src/main/res/drawable-nodpi`), with adaptive dark overlays for readability.
+oil stock, reports (PDF / CSV) and JSON backup / restore. Every screen has its own background
+(16 lightweight 720x1280 WebP images, 40-90 KB each, in `app/src/main/res/drawable-nodpi`), with adaptive dark overlays for readability.
 
 ## Build
 

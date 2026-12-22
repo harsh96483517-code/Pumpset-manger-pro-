@@ -23,22 +23,43 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
 
+    // Only the languages the app is used in; library strings for every other locale are dropped.
+    androidResources {
+        localeFilters += setOf("en", "hi")
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 code shrinking + resource shrinking (the biggest saving: Glasmio pulls in large icon sets).
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Signed with the debug key so the release APK installs directly on a phone.
+            // Use your own keystore before publishing to the Play Store.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
     packaging {
-        resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")
+        resources.excludes += setOf(
+            "/META-INF/{AL2.0,LGPL2.1}",
+            "/META-INF/*.version",
+            "/META-INF/DEPENDENCIES",
+            "/kotlin-tooling-metadata.json",
+            "/DebugProbesKt.bin",
+        )
+    }
+
+    // The dependency-metadata blob is only useful for Play Store scanning; leave it out of the APK.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 }
 
 dependencies {
     // Glasmio 0.1.7: Liquid Glass UI framework (core, glass, ui, icons come in transitively).
     implementation("io.github.neoruaa.glasmio:glasmio-scaffold:0.1.7")
-    implementation("io.github.neoruaa.glasmio:glasmio-preference:0.1.7")
     implementation("io.github.neoruaa.glasmio:glasmio-icons:0.1.7")
     implementation("io.github.neoruaa.glasmio:glasmio-core:0.1.7")
     implementation("io.github.neoruaa.glasmio:glasmio-glass:0.1.7")
