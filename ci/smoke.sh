@@ -14,26 +14,27 @@ for profile in "phone:1080x2400:420" "small:720x1280:320" "tablet:1600x2560:320"
   IFS=: read -r name size density <<<"$profile"
   adb shell wm size "$size"; adb shell wm density "$density"
   adb shell am force-stop "$PKG"; adb logcat -c
-  python3 ci/ui_walk.py "$name-$size" "$SHOTS" || FAIL=1
+  timeout 600 python3 ci/ui_walk.py "$name-$size" "$SHOTS" || FAIL=1
 done
 adb shell wm size reset; adb shell wm density reset
 
 dump_threads() {  # main-thread stack of a hung app, from an ART SIGQUIT dump
-  PID=$(adb shell pidof "$PKG" | tr -d '\r')
+  PID=$(timeout 20 adb shell pidof "$PKG" | tr -d '\r')
   [ -z "$PID" ] && { echo "no process to dump"; return; }
-  adb shell kill -3 "$PID"; sleep 5
-  adb root >/dev/null 2>&1; sleep 4
-  adb shell 'for f in $(ls -t /data/anr/* 2>/dev/null | head -2); do echo "=== $f"; grep -n -A32 "\"main\" prio" "$f" | head -80; done'
+  timeout 20 adb shell kill -3 "$PID"; sleep 5
+  timeout 30 adb root >/dev/null 2>&1; sleep 4
+  timeout 40 adb shell 'for f in $(ls -t /data/anr/* 2>/dev/null | head -2); do echo "=== $f"; grep -n -A32 "\"main\" prio" "$f" | head -80; done'
 }
 
 # 1) realistic input: touches and swipes only (hard gate)
 adb shell am force-stop "$PKG"; adb logcat -c
 adb shell am start -n "$PKG/.MainActivity"; sleep 8
-adb shell monkey -p "$PKG" --throttle 150 --pct-touch 70 --pct-motion 25 --pct-majornav 5 \
+timeout 420 adb shell monkey -p "$PKG" --throttle 150 --pct-touch 70 --pct-motion 25 --pct-majornav 5 \
   --pct-nav 0 --pct-trackball 0 --pct-syskeys 0 --pct-appswitch 0 --pct-anyevent 0 --pct-pinchzoom 0 \
   --monitor-native-crashes -s 42 500 > /tmp/monkey.txt 2>&1
 tail -4 /tmp/monkey.txt
 if grep -q "Monkey aborted\|ANR in\|CRASH" /tmp/monkey.txt || ! grep -q "Monkey finished" /tmp/monkey.txt; then
+  head -c 3000 /tmp/monkey.txt | tail -c 1500
   echo "touch-only monkey run failed"; FAIL=1; dump_threads
 fi
 if adb logcat -d | grep -E "FATAL EXCEPTION|ANR in $PKG"; then echo "crash during touch monkey run"; FAIL=1; fi
@@ -42,7 +43,7 @@ adb shell pidof "$PKG" >/dev/null || { echo "process not alive after monkey"; FA
 # 2) default input mix incl. DPAD / trackball keys (informational)
 adb shell am force-stop "$PKG"; adb logcat -c
 adb shell am start -n "$PKG/.MainActivity"; sleep 8
-adb shell monkey -p "$PKG" --throttle 150 --monitor-native-crashes -s 7 300 > /tmp/monkey2.txt 2>&1
+timeout 300 adb shell monkey -p "$PKG" --throttle 150 --monitor-native-crashes -s 7 300 > /tmp/monkey2.txt 2>&1
 tail -4 /tmp/monkey2.txt
 if grep -q "Monkey aborted\|ANR in\|CRASH" /tmp/monkey2.txt; then
   echo "INFO: default-mix monkey run hit a problem"; dump_threads

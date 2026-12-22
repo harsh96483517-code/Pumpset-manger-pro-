@@ -139,6 +139,7 @@ jobs:
   # adds a customer and fires random input to catch crashes. An x86_64 build is needed for the emulator.
   smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -175,6 +176,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Emulator smoke test
+        timeout-minutes: 25
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
