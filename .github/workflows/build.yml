@@ -181,6 +181,8 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
+          ram-size: 4096M
+          cores: 4
           disable-animations: true
           script: bash ci/smoke.sh app/build/outputs/apk/release/app-release.apk
 

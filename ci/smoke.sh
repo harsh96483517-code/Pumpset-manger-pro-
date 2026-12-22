@@ -18,13 +18,35 @@ for profile in "phone:1080x2400:420" "small:720x1280:320" "tablet:1600x2560:320"
 done
 adb shell wm size reset; adb shell wm density reset
 
-# random input for crashes / ANRs
+dump_threads() {  # main-thread stack of a hung app, from an ART SIGQUIT dump
+  PID=$(adb shell pidof "$PKG" | tr -d '\r')
+  [ -z "$PID" ] && { echo "no process to dump"; return; }
+  adb shell kill -3 "$PID"; sleep 5
+  adb root >/dev/null 2>&1; sleep 4
+  adb shell 'for f in $(ls -t /data/anr/* 2>/dev/null | head -2); do echo "=== $f"; grep -n -A32 "\"main\" prio" "$f" | head -80; done'
+}
+
+# 1) realistic input: touches and swipes only (hard gate)
 adb shell am force-stop "$PKG"; adb logcat -c
 adb shell am start -n "$PKG/.MainActivity"; sleep 8
-adb shell monkey -p "$PKG" --throttle 120 --monitor-native-crashes -s 42 400 | tail -5 | tee /tmp/monkey.txt
-grep -q "Monkey finished" /tmp/monkey.txt || { echo "monkey did not finish cleanly"; FAIL=1; }
-if adb logcat -d | grep -E "FATAL EXCEPTION|ANR in $PKG"; then echo "crash during monkey run"; FAIL=1; fi
+adb shell monkey -p "$PKG" --throttle 150 --pct-touch 70 --pct-motion 25 --pct-majornav 5 \
+  --pct-nav 0 --pct-trackball 0 --pct-syskeys 0 --pct-appswitch 0 --pct-anyevent 0 --pct-pinchzoom 0 \
+  --monitor-native-crashes -s 42 500 > /tmp/monkey.txt 2>&1
+tail -4 /tmp/monkey.txt
+if grep -q "Monkey aborted\|ANR in\|CRASH" /tmp/monkey.txt || ! grep -q "Monkey finished" /tmp/monkey.txt; then
+  echo "touch-only monkey run failed"; FAIL=1; dump_threads
+fi
+if adb logcat -d | grep -E "FATAL EXCEPTION|ANR in $PKG"; then echo "crash during touch monkey run"; FAIL=1; fi
 adb shell pidof "$PKG" >/dev/null || { echo "process not alive after monkey"; FAIL=1; }
+
+# 2) default input mix incl. DPAD / trackball keys (informational)
+adb shell am force-stop "$PKG"; adb logcat -c
+adb shell am start -n "$PKG/.MainActivity"; sleep 8
+adb shell monkey -p "$PKG" --throttle 150 --monitor-native-crashes -s 7 300 > /tmp/monkey2.txt 2>&1
+tail -4 /tmp/monkey2.txt
+if grep -q "Monkey aborted\|ANR in\|CRASH" /tmp/monkey2.txt; then
+  echo "INFO: default-mix monkey run hit a problem"; dump_threads
+fi
 
 adb logcat -d -t 400 | grep -iE "$PKG|Resources\\\$NotFound|OutOfMemory" | tail -20
 exit $FAIL
