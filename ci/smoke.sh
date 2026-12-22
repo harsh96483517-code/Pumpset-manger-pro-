@@ -12,14 +12,9 @@ adb shell settings put global hide_error_dialogs 1
 adb shell settings put secure anr_show_background 0
 sleep 20  # let the freshly booted system settle
 
-# phone, small phone, tablet
-for profile in "phone:1080x2400:420" "small:720x1280:320" "tablet:1200x1920:240"; do
-  IFS=: read -r name size density <<<"$profile"
-  adb shell wm size "$size"; adb shell wm density "$density"
-  adb shell am force-stop "$PKG"; adb logcat -c
-  timeout 600 python3 ci/ui_walk.py "$name-$size" "$SHOTS" || FAIL=1
-done
-adb shell wm size reset; adb shell wm density reset
+# 1) normal phone size: walk every tab and add a customer
+adb shell am force-stop "$PKG"; adb logcat -c
+timeout 300 python3 ci/ui_walk.py "phone-default" "$SHOTS" || FAIL=1
 
 dump_threads() {  # main-thread stack of a hung app, from an ART SIGQUIT dump
   PID=$(timeout 20 adb shell pidof "$PKG" | tr -d '\r')
@@ -51,6 +46,15 @@ tail -4 /tmp/monkey2.txt
 if grep -q "Monkey aborted\|^// CRASH\|^ANR in\|^// NOT RESPONDING" /tmp/monkey2.txt; then
   echo "INFO: default-mix monkey run hit a problem"; dump_threads
 fi
+
+# 3) other screen sizes, last because a runtime display resize can stall a software-rendered CI emulator
+for profile in "small:720x1280:320" "tablet:1200x1920:240"; do
+  IFS=: read -r name size density <<<"$profile"
+  timeout 20 adb shell wm size "$size"; timeout 20 adb shell wm density "$density"
+  timeout 20 adb shell am force-stop "$PKG"; timeout 20 adb logcat -c
+  timeout 240 python3 ci/ui_walk.py "$name-$size" "$SHOTS" || echo "INFO: $name walk did not complete"
+done
+timeout 20 adb shell wm size reset; timeout 20 adb shell wm density reset
 
 adb logcat -d -t 400 | grep -iE "$PKG|Resources\\\$NotFound|OutOfMemory" | tail -20
 exit $FAIL

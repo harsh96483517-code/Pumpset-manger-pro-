@@ -9,19 +9,29 @@ oil stock, reports (PDF / CSV) and JSON backup / restore. Every screen has its o
 
 ## Build
 
-Needs JDK 21 and Android SDK platform 37.1.
+Needs JDK 21, Android SDK platform 37.1, NDK 27.1.12297006, CMake 3.22.1 and python3.
 
 ```
-sdkmanager 'platforms;android-37.1'
+sdkmanager 'platforms;android-37.1' 'ndk;27.1.12297006' 'cmake;3.22.1'
+./gradlew assembleRelease     # R8 + resource shrinking, about 10 MB
 ./gradlew assembleDebug
 ```
 
-The APK is written to `app/build/outputs/apk/debug/`. In Android Studio, open the folder and press Run.
-Glasmio is downloaded from Maven Central (`io.github.neoruaa.glasmio:*:0.1.7`).
-To build Glasmio from source instead, add `-Pglasmio.source=/path/to/Glasmio-0.1.7`
-(needs NDK 27.1.12297006, CMake 3.22.1 and python3).
+The APK is written to `app/build/outputs/apk/release/` (signed with the debug key so it installs directly; use your
+own keystore before publishing). In Android Studio, open the folder and press Run.
 
-`.github/workflows/build.yml` builds the APK on GitHub Actions and uploads it as an artifact.
+`.github/workflows/build.yml` runs the unit tests, builds the release APK, checks that no image in it is larger than
+1920 px, prints a size breakdown, and (non-blocking) installs the release build on an emulator to walk every tab.
+
+### Why the APK is small
+
+- **Glasmio is built from source** (`third_party/Glasmio`, Apache-2.0). The published AAR ships the entire SF Symbols
+  catalog (about 75 MB). The source build packs only the symbols that appear in `app/src/main` and in Glasmio's own
+  components (`glasmio.sfcompose.sourceRoots`). If you ever build an icon name at runtime, add it to
+  `glasmio.sfcompose.keep` in `gradle.properties`. `-Pglasmio.maven` switches back to the Maven AAR.
+- **Backgrounds**: 16 WebP images at 720x1280 (40-90 KB each); logo 512x512 WebP.
+- R8 code shrinking, resource shrinking, only `en`/`hi` library strings, arm64-v8a + armeabi-v7a native libraries.
+  For an emulator/Chromebook build use `-Pabis=arm64-v8a,armeabi-v7a,x86_64`.
 
 ## Layout
 
