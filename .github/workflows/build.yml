@@ -184,7 +184,7 @@ jobs:
         with:
           api-level: 34
           arch: x86_64
-          target: default
+          target: google_apis
           profile: pixel_6
           ram-size: 4096M
           cores: 4

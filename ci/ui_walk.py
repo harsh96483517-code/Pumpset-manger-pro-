@@ -17,7 +17,11 @@ hard_fail = []
 
 
 def adb(*args, **kw):
-    return subprocess.run(["adb", *args], capture_output=True, text=True, **kw)
+    try:
+        return subprocess.run(["adb", *args], capture_output=True, text=True, timeout=45, **kw)
+    except subprocess.TimeoutExpired:
+        print("   (adb call timed out:", " ".join(args)[:60], ")")
+        return subprocess.CompletedProcess(args, 1, "", "timeout")
 
 
 def dump():
@@ -74,7 +78,10 @@ def alive():
 def shot(name):
     path = f"{SHOTS}/{LABEL}_{name}.png"
     with open(path, "wb") as f:
-        f.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
+        try:
+            f.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=45).stdout)
+        except subprocess.TimeoutExpired:
+            pass
     import os
     size = os.path.getsize(path)
     print(f"   screenshot {name}: {size // 1024} KB" + ("  <-- very small, screen may be blank" if size < 60 * 1024 else ""))
@@ -132,7 +139,8 @@ try:
             time.sleep(0.6)
             adb("shell", "input", "text", value)
             time.sleep(0.4)
-        adb("shell", "input", "keyevent", "4")  # close keyboard
+        if "mInputShown=true" in adb("shell", "dumpsys", "input_method").stdout:
+            adb("shell", "input", "keyevent", "4")  # close the keyboard only if it is open
         time.sleep(1)
         shot("customer_form")
         nodes, save = scroll_find("Save customer")
