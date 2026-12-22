@@ -33,7 +33,7 @@ timeout 420 adb shell monkey -p "$PKG" --throttle 150 --pct-touch 70 --pct-motio
   --pct-nav 0 --pct-trackball 0 --pct-syskeys 0 --pct-appswitch 0 --pct-anyevent 0 --pct-pinchzoom 0 \
   --monitor-native-crashes -s 42 500 > /tmp/monkey.txt 2>&1
 tail -4 /tmp/monkey.txt
-if grep -q "Monkey aborted\|ANR in\|CRASH" /tmp/monkey.txt || ! grep -q "Monkey finished" /tmp/monkey.txt; then
+if grep -q "Monkey aborted\|^// CRASH\|^ANR in\|^// NOT RESPONDING" /tmp/monkey.txt || ! grep -q "Events injected: 500" /tmp/monkey.txt; then
   head -c 3000 /tmp/monkey.txt | tail -c 1500
   echo "touch-only monkey run failed"; FAIL=1; dump_threads
 fi
@@ -45,7 +45,7 @@ adb shell am force-stop "$PKG"; adb logcat -c
 adb shell am start -n "$PKG/.MainActivity"; sleep 8
 timeout 300 adb shell monkey -p "$PKG" --throttle 150 --monitor-native-crashes -s 7 300 > /tmp/monkey2.txt 2>&1
 tail -4 /tmp/monkey2.txt
-if grep -q "Monkey aborted\|ANR in\|CRASH" /tmp/monkey2.txt; then
+if grep -q "Monkey aborted\|^// CRASH\|^ANR in\|^// NOT RESPONDING" /tmp/monkey2.txt; then
   echo "INFO: default-mix monkey run hit a problem"; dump_threads
 fi
 

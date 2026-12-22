@@ -126,7 +126,7 @@ try:
         tap(btn)
         time.sleep(2)
         edits = [n for n in dump() if n["cls"].endswith("EditText")]
-        values = ["Test Farmer", "9876543210", "Rampur"]
+        values = ["Test%sFarmer", "9876543210", "Rampur"]  # %s = space for adb input text
         for node, value in zip(edits, values):
             tap(node)
             time.sleep(0.6)
