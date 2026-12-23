@@ -1,15 +1,22 @@
-name: Build debug APK
+name: Build release APK
 
 on:
   push:
   pull_request:
   workflow_dispatch:
 
+env:
+  # The commit before the size optimisation. It is only built when the commit message contains
+  # "[size-report]" (or the workflow is started by hand), to print an original-vs-new APK comparison.
+  BASE_SHA: e48fabd48ec302f6b1549aaba9412cc9661ab3ed
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-java@v5
         with:
@@ -21,21 +28,173 @@ jobs:
         with:
           packages: ''
 
-      - name: Install Android platform 37.1
-        run: sdkmanager 'platforms;android-37.1'
+      # NDK + CMake are needed because Glasmio is built from the vendored source (third_party/Glasmio).
+      - name: Install Android platform 37.1, NDK and CMake
+        run: sdkmanager 'platforms;android-37.1' 'ndk;27.1.12297006' 'cmake;3.22.1'
 
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Make gradlew executable
         run: chmod +x gradlew
 
+      # The release build is signed with the debug key; make sure that key exists.
+      - name: Ensure debug keystore
+        run: |
+          mkdir -p ~/.android
+          [ -f ~/.android/debug.keystore ] || keytool -genkeypair -v -keystore ~/.android/debug.keystore \
+            -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
       - name: Unit tests (logic layer)
         run: ./gradlew testDebugUnitTest
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug
+      - name: Build release APK (R8 + resource shrinking)
+        run: ./gradlew assembleRelease
+
+      - name: Verify the release APK
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          echo "APK: $APK"
+          rm -rf /tmp/apkx && mkdir /tmp/apkx && unzip -q "$APK" -d /tmp/apkx
+          echo "--- image files inside the APK (name, type/size) ---"
+          find /tmp/apkx -type f \( -iname '*.webp' -o -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) | sort | while read f; do
+            echo "$(stat -c %s "$f") bytes  $(file -b "$f" | cut -c1-70)  ${f#/tmp/apkx/}"
+          done
+          echo "--- biggest 4K check: any raster image wider or taller than 1920 px ---"
+          BIG=$(find /tmp/apkx -type f \( -iname '*.webp' -o -iname '*.png' -o -iname '*.jpg' \) -exec identify -format '%w %h %i\n' {} \; 2>/dev/null | awk '$1>1920 || $2>1920' | wc -l)
+          echo "oversized images: $BIG"
+          test "$BIG" = "0"
+
+      - name: Size report
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          AZ=$(ls /usr/local/lib/android/sdk/cmdline-tools/*/bin/apkanalyzer | head -1)
+          {
+            echo "## New release APK"
+            echo "- file: \`$(basename $APK)\`"
+            echo "- size: $(stat -c %s "$APK") bytes"
+            echo "- download size (apkanalyzer): $($AZ apk download-size "$APK") bytes"
+            echo
+            echo "### Biggest files inside the APK (compressed bytes)"
+            echo '```'
+            unzip -lv "$APK" | awk 'NR>3 && NF>=8 {print $3, $8}' | sort -n -r | head -25
+            echo '```'
+            echo "### Symbol assets"
+            echo '```'
+            unzip -lv "$APK" | grep -E 'assets/' | awk '{c+=$3; u+=$1; n++} END {print n " files, " c " bytes compressed, " u " bytes raw"}'
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          ls -l app/build/outputs/mapping/release/ || true
+
+      - name: Lint (unused resources, missing resources)
+        continue-on-error: true
+        run: |
+          ./gradlew lintRelease || true
+          for f in app/build/reports/lint-results-release.xml; do
+            [ -f "$f" ] && grep -E 'id="(UnusedResources|MissingTranslation|ExtraTranslation|ObsoleteSdkInt)"|<issue id=' "$f" | grep -oE 'id="[A-Za-z]+"' | sort | uniq -c | sort -rn | head -20
+            [ -f "$f" ] && grep -A4 'id="UnusedResources"' "$f" | head -60
+          done
+
+      - name: Baseline build (before optimisation) for comparison
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[size-report]')
+        run: |
+          git worktree add /tmp/baseline "$BASE_SHA"
+          cd /tmp/baseline
+          chmod +x gradlew
+          ./gradlew assembleDebug assembleRelease
+          {
+            echo "## Original (commit ${BASE_SHA:0:7}, before optimisation)"
+            for f in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
+              echo "- \`$f\`: $(stat -c %s "$f") bytes"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Compare
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[size-report]')
+        run: |
+          NEW=$(stat -c %s $(ls app/build/outputs/apk/release/*.apk | head -1))
+          OLD_DBG=$(stat -c %s $(ls /tmp/baseline/app/build/outputs/apk/debug/*.apk | head -1))
+          OLD_REL=$(stat -c %s $(ls /tmp/baseline/app/build/outputs/apk/release/*.apk | head -1))
+          python3 - "$OLD_DBG" "$OLD_REL" "$NEW" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import sys
+          dbg, rel, new = map(int, sys.argv[1:4])
+          mb = lambda b: b / 1048576
+          print("## Comparison")
+          for label, old in (("original debug APK", dbg), ("original release APK (no R8)", rel)):
+              print(f"- {label}: {mb(old):.2f} MB -> new release {mb(new):.2f} MB, saved {mb(old-new):.2f} MB ({(old-new)/old*100:.1f}%)")
+          PY
 
       - uses: actions/upload-artifact@v4
         with:
-          name: PumpSetManagerPro-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: PumpSetManagerPro-release
+          path: app/build/outputs/apk/release/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R8-mapping
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: warn
+
+  # Installs the release build (R8 + shrunk resources) on an emulator, walks every tab on three screen sizes,
+  # adds a customer and fires random input to catch crashes. An x86_64 build is needed for the emulator.
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Software-rendered CI emulators are slow and occasionally stall on the glass shaders, so this job reports
+    # but does not block the build. A real crash/ANR in the app shows up in its log.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+
+      - name: Install Android platform 37.1, NDK and CMake
+        run: sdkmanager 'platforms;android-37.1' 'ndk;27.1.12297006' 'cmake;3.22.1'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure debug keystore
+        run: |
+          mkdir -p ~/.android
+          [ -f ~/.android/debug.keystore ] || keytool -genkeypair -v -keystore ~/.android/debug.keystore \
+            -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Build release APK for the emulator (x86_64)
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease -Pabis=arm64-v8a,x86_64
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Emulator smoke test
+        timeout-minutes: 25
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          ram-size: 4096M
+          cores: 4
+          disable-animations: true
+          script: bash ci/smoke.sh app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-screenshots
+          path: /tmp/shots/*.png
+          if-no-files-found: warn

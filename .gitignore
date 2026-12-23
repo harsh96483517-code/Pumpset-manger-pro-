@@ -10,3 +10,5 @@
 .cxx/
 *.keystore
 *.jks
+/third_party/Glasmio/build/
+/third_party/Glasmio/**/build/

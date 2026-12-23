@@ -13,7 +13,7 @@ import com.pumpset.manager.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** The 16 provided 4K backgrounds, one per screen (stored as 1080x1920 WebP to keep memory low). */
+/** The 16 per-screen backgrounds, stored as 720x1280 WebP (about 40-90 KB each) to keep the APK and memory small. */
 enum class Bg(@DrawableRes val res: Int) {
     SPLASH(R.drawable.bg_splash),
     DASHBOARD(R.drawable.bg_dashboard),
