@@ -84,12 +84,15 @@ measure() {   # $1 = label
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$start_ms" "$frames" "$janky" "$p50" "$p90" "$p95" "$p99" "$pss" "$gfxmem" "$fg_cpu" "$bg_cpu" | tee -a "$RESULTS"
 }
 
+# The first measurement on a cold emulator is slower (page cache, JIT), so the previous release is measured both first
+# and last: if the two "before" rows differ, the difference is the size of the noise.
 install_seed "$BASE" && measure "before (previous release)"
 if install_seed "$NEW"; then
   for mode in high balanced performance auto; do
     set_mode "$mode"; measure "after, $mode"
   done
 fi
+install_seed "$BASE" && measure "before again (previous release, measured last)"
 
 {
   echo "## Before / after on the same emulator and the same data"
@@ -101,5 +104,5 @@ fi
   awk -F'\t' '{printf "| %s | %s | %s | %s | %s / %s / %s / %s | %.0f | %.0f | %s | %s |\n", $1,$2,$3,$4,$5,$6,$7,$8,$9/1024,$10/1024,$11,$12}' "$RESULTS"
   echo
   echo "_The CI emulator renders in software, so absolute numbers are much worse than on a phone; compare rows, not absolute values._"
-} | tee "$OUT/summary.md" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+} | tee "$OUT/summary.md" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 [ "$(wc -l < "$RESULTS")" -ge 2 ]
