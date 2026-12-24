@@ -193,9 +193,15 @@ data class Snapshot(
     val oilPurchases: List<OilPurchase> = emptyList(),
     val bills: List<Bill> = emptyList(),
 ) {
-    val activeSession: PumpSession? =
-        sessions.firstOrNull { it.status != SessionStatus.COMPLETED }
+    /** Total rows in all tables; used to decide whether derived figures are cheap enough to compute inline. */
+    val rowCount: Int get() = customers.size + sessions.size + payments.size + expenses.size + oilPurchases.size + bills.size
+
+    val activeSession: PumpSession? by lazy { sessions.firstOrNull { it.status != SessionStatus.COMPLETED } }
     val completedSessions: List<PumpSession> by lazy { sessions.filter { it.status == SessionStatus.COMPLETED } }
-    fun customer(id: Long?): Customer? = if (id == null) null else customers.firstOrNull { it.id == id }
-    fun bill(id: Long?): Bill? = if (id == null) null else bills.firstOrNull { it.id == id }
+
+    // Built on first use, then every per-row lookup in a list is O(1) instead of a scan of the whole table.
+    private val customersById: Map<Long, Customer> by lazy { customers.associateBy { it.id } }
+    private val billsById: Map<Long, Bill> by lazy { bills.associateBy { it.id } }
+    fun customer(id: Long?): Customer? = if (id == null) null else customersById[id]
+    fun bill(id: Long?): Bill? = if (id == null) null else billsById[id]
 }

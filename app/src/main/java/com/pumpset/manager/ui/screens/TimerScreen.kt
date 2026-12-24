@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pumpset.manager.core.DateFmt
 import com.pumpset.manager.core.Money
-import com.pumpset.manager.core.TimeCalc
 import com.pumpset.manager.data.PumpSession
 import com.pumpset.manager.data.SessionStatus
 import com.pumpset.manager.ui.Bg
@@ -42,7 +41,7 @@ import com.pumpset.manager.ui.SoftButton
 import com.pumpset.manager.ui.StatusPill
 import com.pumpset.manager.ui.SwitchRow
 import com.pumpset.manager.ui.launchOp
-import com.pumpset.manager.ui.rememberNow
+import com.pumpset.manager.ui.SessionClockText
 import com.pumpset.manager.ui.rememberRepo
 import com.pumpset.manager.ui.rememberSnapshot
 import io.github.neoruaa.glasmio.core.IosTypography
@@ -158,7 +157,6 @@ fun TimerScreen(nav: Navigator, bottomPad: Dp) {
 
 @Composable
 private fun LiveTimerCard(session: PumpSession, customerName: String) {
-    val now by rememberNow(1000L)
     val running = session.status == SessionStatus.RUNNING
     Panel(spacing = 10.dp, padding = 22.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -168,11 +166,9 @@ private fun LiveTimerCard(session: PumpSession, customerName: String) {
             )
             StatusPill(if (running) "RUNNING" else "PAUSED", if (running) Palette.green else Palette.orange)
         }
-        Text(
-            TimeCalc.clock(session.runningMs(now)),
-            style = IosTypography.largeTitle.copy(fontSize = 52.sp, fontFeatureSettings = "tnum"),
-            fontWeight = FontWeight.Bold, color = LocalGlassColors.current.content,
-            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
+        SessionClockText(
+            session, IosTypography.largeTitle.copy(fontSize = 52.sp),
+            modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
         )
         MutedText(
             "Started ${DateFmt.dateTime(session.startAt)}",

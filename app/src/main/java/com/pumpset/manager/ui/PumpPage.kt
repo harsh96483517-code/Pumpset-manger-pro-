@@ -75,14 +75,18 @@ fun PumpPage(
     val edge = rememberGlasmioHeaderScrollEdgeState(listState)
     val scrollSink = LocalPageScrollSink.current
     SideEffect { scrollSink?.invoke(listState) }
+    // Parallax makes the glass re-sample a moving wallpaper on every scroll frame, so only the High level has it.
+    val parallaxOn = LocalPerfProfile.current.parallax
     GlasmioBackdropHost(
         modifier = modifier.fillMaxSize(),
         sampledContentClipped = true,
         sampledContent = { source ->
             PumpWallpaper(
                 bg = bg,
-                parallax = {
-                    ((listState.firstVisibleItemIndex * 600 + listState.firstVisibleItemScrollOffset) / 2400f).coerceIn(0f, 1f)
+                parallax = if (parallaxOn) {
+                    { ((listState.firstVisibleItemIndex * 600 + listState.firstVisibleItemScrollOffset) / 2400f).coerceIn(0f, 1f) }
+                } else {
+                    NO_PARALLAX
                 },
                 modifier = Modifier.drawWithContent {
                     if (drawContext.graphicsLayer === source.graphicsLayer) drawContent()
@@ -146,10 +150,14 @@ private fun LargeTitle(title: String, subtitle: String?, collapse: () -> Float) 
     }
 }
 
-/** Edge-to-edge wallpaper with a scroll-linked parallax and an adaptive dark/light readability scrim. */
+private val NO_PARALLAX: () -> Float = { 0f }
+
+/** Edge-to-edge wallpaper with an optional scroll-linked parallax and an adaptive dark/light readability scrim. */
 @Composable
 fun PumpWallpaper(bg: Bg, parallax: () -> Float, modifier: Modifier = Modifier) {
     val bitmap by rememberBackground(bg)
+    // The 8% over-scale is only headroom for the parallax movement.
+    val overscale = if (parallax === NO_PARALLAX || LocalPerfProfile.current.parallax.not()) 1f else 1.08f
     val dark = LocalGlassColors.current.isDark
     val appear by animateFloatAsState(if (bitmap != null) 1f else 0f, tween(400), label = "wallpaperAppear")
     val scrim = if (dark) {
@@ -172,9 +180,9 @@ fun PumpWallpaper(bg: Bg, parallax: () -> Float, modifier: Modifier = Modifier) 
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().graphicsLayer {
                     alpha = appear
-                    scaleX = 1.08f
-                    scaleY = 1.08f
-                    translationY = -parallax() * size.height * 0.035f
+                    scaleX = overscale
+                    scaleY = overscale
+                    if (overscale != 1f) translationY = -parallax() * size.height * 0.035f
                 },
             )
         }

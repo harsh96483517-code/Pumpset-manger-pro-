@@ -39,6 +39,7 @@ import com.pumpset.manager.ui.Routes
 import com.pumpset.manager.ui.Segments
 import com.pumpset.manager.ui.StatusPill
 import com.pumpset.manager.ui.ToolbarIcon
+import com.pumpset.manager.ui.rememberDerived
 import com.pumpset.manager.ui.rememberSnapshot
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
@@ -51,7 +52,8 @@ fun CustomersScreen(nav: Navigator, bottomPad: Dp) {
     var village by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableIntStateOf(0) }
 
-    val stats = remember(snapshot) { Stats.customerStats(snapshot) }
+    val statsOrNull = rememberDerived(snapshot) { Stats.customerStats(it) }
+    val stats = statsOrNull ?: emptyList()
     val villages = remember(snapshot) {
         snapshot.customers.map { it.village.trim() }.filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() }
     }
@@ -78,7 +80,8 @@ fun CustomersScreen(nav: Navigator, bottomPad: Dp) {
     PumpPage(
         bg = if (empty) Bg.EMPTY_STATE else Bg.CUSTOMER_LIST,
         title = "Customers",
-        subtitle = if (empty) null else "${snapshot.customers.size} customers, pending ${Money.format(Stats.totalPending(stats))}",
+        subtitle = if (empty) null else if (statsOrNull == null) "${snapshot.customers.size} customers" else
+            "${snapshot.customers.size} customers, pending ${Money.format(Stats.totalPending(stats))}",
         bottomPadding = bottomPad,
         actions = { ToolbarIcon("plus", "Add customer") { nav.push(Routes.CUSTOMER_FORM, "new") } },
     ) {
@@ -107,7 +110,7 @@ fun CustomersScreen(nav: Navigator, bottomPad: Dp) {
                     Segments(listOf(0 to "Name", 1 to "Pending", 2 to "Recent"), sort, { sort = it })
                 }
             }
-            if (shown.isEmpty()) {
+            if (shown.isEmpty() && statsOrNull != null) {
                 item(key = "none") { Panel { MutedText("No customer matches your search.") } }
             }
             items(shown.size, key = { shown[it].customer.id }) { index ->

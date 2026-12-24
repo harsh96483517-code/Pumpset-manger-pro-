@@ -6,6 +6,10 @@ on:
   workflow_dispatch:
 
 env:
+  # The release APK of the previous version (main after the APK-size pull request), for the size comparison.
+  PREV_RELEASE_BYTES: 8538545
+  # main as it was before this performance work; the performance job measures it against the new build.
+  PERF_BASE_SHA: 26f852a
   # The commit before the size optimisation. It is only built when the commit message contains
   # "[size-report]" (or the workflow is started by hand), to print an original-vs-new APK comparison.
   BASE_SHA: e48fabd48ec302f6b1549aaba9412cc9661ab3ed
@@ -51,6 +55,9 @@ jobs:
       - name: Build release APK (R8 + resource shrinking)
         run: ./gradlew assembleRelease
 
+      - name: Build debug APK
+        run: ./gradlew assembleDebug
+
       - name: Verify the release APK
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
@@ -74,6 +81,7 @@ jobs:
             echo "- file: \`$(basename $APK)\`"
             echo "- size: $(stat -c %s "$APK") bytes"
             echo "- download size (apkanalyzer): $($AZ apk download-size "$APK") bytes"
+            echo "- previous release (before the performance work): ${PREV_RELEASE_BYTES} bytes, change: $(( $(stat -c %s "$APK") - PREV_RELEASE_BYTES )) bytes"
             echo
             echo "### Biggest files inside the APK (compressed bytes)"
             echo '```'
@@ -197,4 +205,139 @@ jobs:
         with:
           name: smoke-screenshots
           path: /tmp/shots/*.png
+          if-no-files-found: warn
+
+  # Android instrumented tests on an emulator: database upgrade v1 -> v2, 40-customer stress run that checks the in-memory
+  # data against a full database read after every operation, double taps and concurrent writes, restore of a backup,
+  # real PDF and CSV files, and read/write timings on a 20,000-record database. The tests use their own temporary
+  # database files, never the app's real one.
+  instrumented:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+
+      - name: Install Android platform 37.1, NDK and CMake
+        run: sdkmanager 'platforms;android-37.1' 'ndk;27.1.12297006' 'cmake;3.22.1'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Instrumented tests
+        timeout-minutes: 40
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          ram-size: 4096M
+          cores: 4
+          disable-animations: true
+          script: bash ci/instrumented.sh
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Instrumented tests"
+            echo '```'
+            cat /tmp/instrumented/pumpperf.txt 2>/dev/null || echo "(no timing lines)"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instrumented-test-reports
+          path: |
+            app/build/reports/androidTests
+            app/build/outputs/androidTest-results
+            /tmp/instrumented/pumpperf.txt
+          if-no-files-found: warn
+
+  # Before / after on one emulator with identical data: the previous release (main before this work) and the new build
+  # in every performance mode. Reports cold start, frame times while scrolling, memory and idle/background CPU.
+  perf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+
+      - name: Install Android platform 37.1, NDK and CMake
+        run: sdkmanager 'platforms;android-37.1' 'ndk;27.1.12297006' 'cmake;3.22.1'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure debug keystore
+        run: |
+          mkdir -p ~/.android
+          [ -f ~/.android/debug.keystore ] || keytool -genkeypair -v -keystore ~/.android/debug.keystore \
+            -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Build the new release APK (x86_64)
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease -Pabis=x86_64
+
+      - name: Build the previous release APK (x86_64)
+        run: |
+          git worktree add /tmp/baseline "$PERF_BASE_SHA"
+          cd /tmp/baseline
+          chmod +x gradlew
+          ./gradlew assembleRelease -Pabis=x86_64
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Measure before and after
+        timeout-minutes: 45
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          ram-size: 4096M
+          cores: 4
+          disable-animations: false
+          script: bash ci/perf_compare.sh /tmp/baseline/app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-measurements
+          path: /tmp/perf/*
           if-no-files-found: warn

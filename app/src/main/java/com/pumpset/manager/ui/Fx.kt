@@ -3,22 +3,21 @@ package com.pumpset.manager.ui
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -48,7 +47,12 @@ private fun frac(v: Float): Float = v - kotlin.math.floor(v)
 
 /**
  * Ambient background life, drawn in the draw phase only (no recomposition per frame):
- * floating bubbles, water ripple rings and a slow light reflection. Static when motion is off.
+ * floating bubbles, water ripple rings and a slow light reflection.
+ *
+ * How much of it runs depends on the performance level ([LocalPerfProfile]): High animates every frame,
+ * Balanced redraws at about 30 fps with fewer bubbles and no light sweep, Performance draws one still frame
+ * and never wakes the GPU. It is also still when the system's "remove animations" is on, and it stops
+ * completely while the app is not on screen.
  */
 @Composable
 fun AmbientFx(
@@ -57,29 +61,42 @@ fun AmbientFx(
     ripples: Boolean = false,
     sweep: Boolean = true,
 ) {
-    val motion = rememberMotionEnabled()
+    val perf = LocalPerfProfile.current
+    val motion = rememberMotionEnabled() && perf.ambientFps >= 0
     val dark = LocalGlassColors.current.isDark
-    val clock: State<Float> = if (motion) {
-        rememberInfiniteTransition(label = "ambient").animateFloat(
-            initialValue = 0f, targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(36_000, easing = LinearEasing), RepeatMode.Restart),
-            label = "ambientClock",
-        )
-    } else {
-        remember { mutableFloatStateOf(0.3f) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val clock = remember { mutableFloatStateOf(STILL_FRAME) }
+    LaunchedEffect(motion, perf.ambientFps, lifecycle) {
+        if (!motion) {
+            clock.floatValue = STILL_FRAME
+            return@LaunchedEffect
+        }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val gapMs = if (perf.ambientFps > 0) 1000L / perf.ambientFps else 0L
+            var startNs = -1L
+            while (true) {
+                withFrameNanos { ns ->
+                    if (startNs < 0L) startNs = ns
+                    clock.floatValue = (((ns - startNs) / 1_000_000L) % CYCLE_MS).toFloat() / CYCLE_MS
+                }
+                if (gapMs > 0L) delay(gapMs)
+            }
+        }
     }
     val seeds = remember {
         val rnd = java.util.Random(42)
-        List(20) {
+        List(MAX_BUBBLES) {
             Bubble(rnd.nextFloat(), 1 + rnd.nextInt(3), rnd.nextFloat(), 2f + rnd.nextFloat() * 5f, 0.01f + rnd.nextFloat() * 0.03f)
         }
     }
+    val bubbleCount = perf.bubbleCount.coerceAtMost(MAX_BUBBLES)
+    val showSweep = sweep && perf.lightSweep
     val tint = if (dark) Color.White else Color(0xFF2B7DE9)
     Canvas(modifier.fillMaxSize()) {
-        val t = clock.value
+        val t = clock.floatValue
         val w = size.width
         val h = size.height
-        if (sweep) {
+        if (showSweep) {
             val p = frac(t * 4f)
             val x = -0.5f * w + p * 2f * w
             val band = Brush.linearGradient(
@@ -89,7 +106,8 @@ fun AmbientFx(
             drawRect(band, size = Size(w, h * 0.45f))
         }
         if (bubbles) {
-            for (b in seeds) {
+            for (i in 0 until bubbleCount) {
+                val b = seeds[i]
                 val p = frac(t * b.cycles + b.phase)
                 val fade = sin(PI.toFloat() * p)
                 val cx = (b.x + sin((t * b.cycles + b.phase) * 2f * PI.toFloat()) * b.sway) * w
@@ -112,6 +130,10 @@ fun AmbientFx(
         }
     }
 }
+
+private const val CYCLE_MS = 36_000L
+private const val STILL_FRAME = 0.3f
+private const val MAX_BUBBLES = 20
 
 /**
  * Animated counter for money and counts. The final frame is always the exact value (math is done

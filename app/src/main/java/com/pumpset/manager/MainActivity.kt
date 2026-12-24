@@ -9,6 +9,11 @@ import com.pumpset.manager.ui.LocalContainer
 import com.pumpset.manager.ui.PumpApp
 
 class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        (application as PumpSetApp).container.perf.refreshDevice()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

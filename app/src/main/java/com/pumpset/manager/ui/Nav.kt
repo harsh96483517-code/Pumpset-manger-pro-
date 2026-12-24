@@ -31,8 +31,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -172,21 +173,29 @@ class Navigator internal constructor(private val stack: SnapshotStateList<String
 
 @Composable
 fun PumpApp() {
-    val snapshot by rememberSnapshot()
-    val loaded by rememberRepo().loaded.collectAsState()
-    PumpTheme(snapshot.settings.themeMode) {
-        var splashDone by rememberSaveable { mutableStateOf(false) }
-        LaunchedEffect(loaded) {
-            if (loaded && !splashDone) {
-                delay(1300)
-                splashDone = true
+    // Only the theme mode is read here (through derivedStateOf), so a database write does not recompose the whole app root.
+    val snapshot = rememberSnapshot()
+    val themeMode by remember { derivedStateOf { snapshot.value.settings.themeMode } }
+    val loaded by rememberRepo().loaded.collectAsStateWithLifecycle()
+    val perf by rememberPerfState()
+    CompositionLocalProvider(LocalPerfProfile provides perf.profile) {
+        PumpTheme(themeMode) {
+            var splashDone by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(loaded) {
+                if (loaded && !splashDone) {
+                    delay(SPLASH_MIN_MS)
+                    splashDone = true
+                }
             }
-        }
-        Crossfade(targetState = splashDone && loaded, animationSpec = tween(450), label = "splash") { ready ->
-            if (ready) AppRoot() else SplashScreen()
+            Crossfade(targetState = splashDone && loaded, animationSpec = tween(350), label = "splash") { ready ->
+                if (ready) AppRoot() else SplashScreen()
+            }
         }
     }
 }
+
+/** The brand splash stays up this long after the data has loaded (it used to be 1.3 s). */
+private const val SPLASH_MIN_MS = 600L
 
 @Composable
 private fun SplashScreen() {
@@ -209,15 +218,10 @@ private fun SplashScreen() {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
             ) {
-                Box(
-                    Modifier.size(172.dp).clip(RoundedCornerShape(40.dp)).background(Color.White),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Image(
-                        painterResource(R.drawable.logo_pumpset), contentDescription = "PumpSet Manager Pro logo",
-                        contentScale = ContentScale.Fit, modifier = Modifier.size(156.dp),
-                    )
-                }
+                Image(
+                    painterResource(R.drawable.ic_logo_mark), contentDescription = "PumpSet Manager Pro logo",
+                    contentScale = ContentScale.Fit, modifier = Modifier.size(148.dp),
+                )
                 Spacer(Modifier.height(24.dp))
                 Text(
                     "PumpSet Manager Pro", style = IosTypography.title1, fontWeight = FontWeight.Bold,

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -17,7 +16,7 @@ import androidx.compose.ui.unit.dp
 import com.pumpset.manager.core.DateFmt
 import com.pumpset.manager.core.Money
 import com.pumpset.manager.core.Stats
-import com.pumpset.manager.core.TimeCalc
+import com.pumpset.manager.data.Snapshot
 import com.pumpset.manager.data.PumpSession
 import com.pumpset.manager.data.SessionStatus
 import com.pumpset.manager.ui.Bg
@@ -38,7 +37,11 @@ import com.pumpset.manager.ui.StatusPill
 import com.pumpset.manager.ui.TileData
 import com.pumpset.manager.ui.TileKind
 import com.pumpset.manager.ui.ToolbarIcon
-import com.pumpset.manager.ui.rememberNow
+import com.pumpset.manager.ui.SessionClockText
+import com.pumpset.manager.ui.WallClockText
+import com.pumpset.manager.ui.WallDateText
+import com.pumpset.manager.ui.rememberDerived
+import com.pumpset.manager.ui.rememberToday
 import com.pumpset.manager.ui.rememberSnapshot
 import com.pumpset.manager.ui.tileRows
 import io.github.neoruaa.glasmio.core.IosTypography
@@ -48,19 +51,8 @@ import java.time.LocalDate
 @Composable
 fun HomeScreen(nav: Navigator, bottomPad: Dp) {
     val snapshot by rememberSnapshot()
-    val minuteTick by rememberNow(60_000L)
-    val today = DateFmt.epochDay(minuteTick)
-    val stats = remember(snapshot) { Stats.customerStats(snapshot) }
-    val day = remember(snapshot, today) { Stats.today(snapshot, LocalDate.ofEpochDay(today)) }
-    val month = remember(snapshot, today) { Stats.month(snapshot, java.time.YearMonth.from(LocalDate.ofEpochDay(today))) }
-    val daily = remember(snapshot, today) { Stats.dailyEarnings(snapshot, 7, LocalDate.ofEpochDay(today)) }
-    val monthly = remember(snapshot, today) { Stats.monthlyEarnings(snapshot, 6, java.time.YearMonth.from(LocalDate.ofEpochDay(today))) }
-    val oil = remember(snapshot, today) { Stats.monthlyOilExpenses(snapshot, 6, java.time.YearMonth.from(LocalDate.ofEpochDay(today))) }
-    val profit = remember(snapshot, today) {
-        Stats.profitAndLoss(snapshot, 6, java.time.YearMonth.from(LocalDate.ofEpochDay(today)))
-            .map { Stats.Point(it.label, it.value - it.second) }
-    }
-    val top = remember(stats) { Stats.customerEarnings(stats, 5) }
+    val today by rememberToday()
+    val figures = rememberDerived(snapshot, today) { HomeFigures(it, LocalDate.ofEpochDay(today)) }
     val empty = snapshot.customers.isEmpty()
     val owner = snapshot.owner
 
@@ -89,7 +81,9 @@ fun HomeScreen(nav: Navigator, bottomPad: Dp) {
                     "Add customer",
                 ) { nav.push(Routes.CUSTOMER_FORM, "new") }
             }
-        } else {
+        } else if (figures != null) {
+            val day = figures.day
+            val month = figures.month
             item(key = "label-today") { SectionLabel("Today") }
             tileRows(
                 "today",
@@ -105,18 +99,18 @@ fun HomeScreen(nav: Navigator, bottomPad: Dp) {
                 "overall",
                 listOf(
                     TileData("Customers", snapshot.customers.size.toLong(), TileKind.COUNT, "person.2", Palette.violet),
-                    TileData("Pending amount", Stats.totalPending(stats), TileKind.MONEY, "hourglass", Palette.red),
+                    TileData("Pending amount", Stats.totalPending(figures.stats), TileKind.MONEY, "hourglass", Palette.red),
                     TileData("This month", month.grossRevenue, TileKind.MONEY, "calendar", Palette.blue),
                     TileData("Total sessions", snapshot.completedSessions.size.toLong(), TileKind.COUNT, "list.bullet.clipboard", Palette.green),
                 ),
             )
 
             item(key = "label-charts") { SectionLabel("Charts") }
-            item(key = "chart-daily") { ChartCard("Daily earnings", "Last 7 days") { BarChart(daily, positive = Palette.blue) } }
-            item(key = "chart-monthly") { ChartCard("Monthly earnings", "Last 6 months") { BarChart(monthly, positive = Palette.green) } }
-            item(key = "chart-oil") { ChartCard("Oil expenses", "Last 6 months") { LineChart(oil, color = Palette.orange) } }
-            item(key = "chart-profit") { ChartCard("Profit and loss", "Revenue minus business expenses, per month") { BarChart(profit) } }
-            item(key = "chart-customers") { ChartCard("Customer-wise earnings", "Top customers by service charges") { HBarChart(top) } }
+            item(key = "chart-daily") { ChartCard("Daily earnings", "Last 7 days") { BarChart(figures.daily, positive = Palette.blue) } }
+            item(key = "chart-monthly") { ChartCard("Monthly earnings", "Last 6 months") { BarChart(figures.monthly, positive = Palette.green) } }
+            item(key = "chart-oil") { ChartCard("Oil expenses", "Last 6 months") { LineChart(figures.oil, color = Palette.orange) } }
+            item(key = "chart-profit") { ChartCard("Profit and loss", "Revenue minus business expenses, per month") { BarChart(figures.profit) } }
+            item(key = "chart-customers") { ChartCard("Customer-wise earnings", "Top customers by service charges") { HBarChart(figures.top) } }
         }
 
         item(key = "label-actions") { SectionLabel("Quick actions") }
@@ -141,26 +135,34 @@ fun HomeScreen(nav: Navigator, bottomPad: Dp) {
     }
 }
 
+/** Everything the Dashboard's tiles and charts show, worked out together from one snapshot. */
+private class HomeFigures(snapshot: Snapshot, date: LocalDate) {
+    private val monthOf = java.time.YearMonth.from(date)
+    val stats = Stats.customerStats(snapshot)
+    val day = Stats.today(snapshot, date)
+    val month = Stats.month(snapshot, monthOf)
+    val daily = Stats.dailyEarnings(snapshot, 7, date)
+    val monthly = Stats.monthlyEarnings(snapshot, 6, monthOf)
+    val oil = Stats.monthlyOilExpenses(snapshot, 6, monthOf)
+    val profit = Stats.profitAndLoss(snapshot, 6, monthOf).map { Stats.Point(it.label, it.value - it.second) }
+    val top = Stats.customerEarnings(stats, 5)
+}
+
 @Composable
 private fun LiveClockCard(ownerName: String) {
-    val now: State<Long> = rememberNow(1000L)
+    // The card itself never reads the clock; WallClockText / WallDateText do, so only they recompose.
     Panel {
         Text(
             if (ownerName.isBlank()) "Hello" else "Hello, ${ownerName.trim().substringBefore(' ')}",
             style = IosTypography.subheadline, color = LocalGlassColors.current.secondaryContent,
         )
-        Text(
-            DateFmt.clockSeconds(now.value),
-            style = IosTypography.title1.copy(fontFeatureSettings = "tnum"),
-            fontWeight = FontWeight.Bold, color = LocalGlassColors.current.content,
-        )
-        MutedText(DateFmt.longDate(now.value))
+        WallClockText(IosTypography.title1)
+        WallDateText()
     }
 }
 
 @Composable
 private fun RunningBanner(session: PumpSession, customerName: String, onClick: () -> Unit) {
-    val now by rememberNow(1000L)
     val running = session.status == SessionStatus.RUNNING
     Panel(onClick = onClick, spacing = 6.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -176,11 +178,7 @@ private fun RunningBanner(session: PumpSession, customerName: String, onClick: (
             }
             StatusPill(if (running) "RUNNING" else "PAUSED", if (running) Palette.green else Palette.orange)
         }
-        Text(
-            TimeCalc.clock(session.runningMs(now)),
-            style = IosTypography.title1.copy(fontFeatureSettings = "tnum"),
-            fontWeight = FontWeight.Bold, color = LocalGlassColors.current.content,
-        )
+        SessionClockText(session, IosTypography.title1)
         MutedText("Started ${DateFmt.dateTime(session.startAt)}. Tap to open the timer.")
     }
 }

@@ -11,8 +11,8 @@ android {
         applicationId = "com.pumpset.manager"
         minSdk = 31
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Phones are arm64 / arm32; x86 builds only matter for emulators. This drops ~2 MB of native code.
         // Emulator/Chromebook build: ./gradlew assembleRelease -Pabis=arm64-v8a,armeabi-v7a,x86_64
@@ -72,6 +72,12 @@ dependencies {
     implementation("io.github.neoruaa.glasmio:glasmio-ui:0.1.7")
 
     implementation("androidx.activity:activity-compose:1.13.0")
+    // collectAsStateWithLifecycle + LocalLifecycleOwner: state collection and clocks stop while the app is in the background.
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
 
     testImplementation("junit:junit:4.13.2")
+
+    // Instrumented tests (database stress, backup/restore, PDF/CSV export) run on an emulator: ./gradlew connectedDebugAndroidTest
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }
