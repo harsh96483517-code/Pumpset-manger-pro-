@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +53,7 @@ import com.pumpset.manager.ui.PumpPage
 import com.pumpset.manager.ui.Routes
 import com.pumpset.manager.ui.SectionLabel
 import com.pumpset.manager.ui.SoftButton
+import com.pumpset.manager.ui.rememberDerived
 import com.pumpset.manager.ui.dayOf
 import com.pumpset.manager.ui.dayStartMs
 import com.pumpset.manager.ui.rememberSnapshot
@@ -93,15 +95,26 @@ class ReportQuery(initialKind: ReportKind, initialCustomerId: Long = -1L) {
     }
 }
 
+/**
+ * The report for [query]. A big database builds it on a background thread (see [rememberDerived]); the previous report
+ * stays on screen meanwhile. Null when [enabled] is false (the report is not on screen) or before the first result.
+ */
+@Composable
+fun rememberReport(query: ReportQuery, snapshot: Snapshot, enabled: Boolean = true): Report? {
+    if (!enabled) return null
+    val kind = query.kind
+    val (from, to) = query.range()
+    val customerId = query.customerId.takeIf { it > 0 }
+    return rememberDerived(snapshot, listOf(kind, from, to, customerId)) { ReportEngine.build(kind, from, to, it, customerId) }
+}
+
 @Composable
 fun ReportsScreen(nav: Navigator, bottomPad: Dp) {
     val snapshot by rememberSnapshot()
     val query = remember { ReportQuery(ReportKind.MONTHLY) }
-    val report = remember(snapshot, query.kind, query.anchor, query.customFrom, query.customTo, query.customerId) {
-        query.build(snapshot)
-    }
+    val report = rememberReport(query, snapshot)
     PumpPage(
-        bg = Bg.REPORTS, title = "Reports", subtitle = report.subtitle, bottomPadding = bottomPad,
+        bg = Bg.REPORTS, title = "Reports", subtitle = report?.subtitle, bottomPadding = bottomPad,
     ) {
         item(key = "shortcuts") {
             Panel(spacing = 10.dp) {
@@ -112,7 +125,7 @@ fun ReportsScreen(nav: Navigator, bottomPad: Dp) {
             }
         }
         reportControls(query, snapshot, ReportKind.entries.toList(), showCustomerFilter = true)
-        reportContent(report, snapshot.owner, "main")
+        if (report != null) reportContent(report, snapshot.owner, "main")
     }
 }
 
@@ -181,16 +194,26 @@ fun LazyListScope.reportContent(report: Report, owner: OwnerProfile, keyPrefix: 
 }
 
 private const val MAX_TABLE_ROWS = 200
+private const val TABLE_PAGE = 40
 
+/**
+ * A report table. It is not a lazy list (it sits inside a card), so only [TABLE_PAGE] rows are composed at first and
+ * "Show more" adds the next page, instead of composing up to 200 rows x every column at once.
+ */
 @Composable
 fun ReportTableView(table: ReportTable) {
-    val shown = table.rows.take(MAX_TABLE_ROWS)
+    var visible by remember(table) { mutableIntStateOf(TABLE_PAGE) }
+    val capped = table.rows.take(MAX_TABLE_ROWS)
+    val shown = capped.take(visible)
     Column(Modifier.horizontalScroll(rememberScrollState())) {
         TableRowView(table.columns, header = true)
         shown.forEachIndexed { i, cells -> TableRowView(cells, zebra = i % 2 == 1) }
         table.footer?.let { TableRowView(it, bold = true) }
     }
-    if (table.rows.size > shown.size) {
+    if (shown.size < capped.size) {
+        SoftButton("Show more (${shown.size} of ${capped.size})", "chevron.down", { visible += TABLE_PAGE }, Modifier.fillMaxWidth())
+    }
+    if (table.rows.size > capped.size) {
         MutedText("Showing the first $MAX_TABLE_ROWS of ${table.rows.size} rows. Export the report to get all of them.")
     }
 }

@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.print.PageRange
@@ -18,6 +20,7 @@ import androidx.core.content.FileProvider
 import com.pumpset.manager.core.Phone
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import java.io.OutputStream
 
 /** Sharing, WhatsApp, calling, printing and saving files. All files are handed over through a FileProvider. */
@@ -154,12 +157,27 @@ object Share {
                 callback?.onWriteFailed("No destination")
                 return
             }
-            try {
-                FileOutputStream(destination.fileDescriptor).use(write)
-                callback?.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
-            } catch (e: Exception) {
-                callback?.onWriteFailed(e.message)
-            }
+            // The PDF is drawn on a worker thread: onWrite itself runs on the main thread, and a long bill or report
+            // would freeze the print dialog. The result goes back to the main thread, where the callback expects it.
+            val cancelled = AtomicBoolean(false)
+            cancellationSignal?.setOnCancelListener { cancelled.set(true) }
+            Thread({
+                val failure = try {
+                    FileOutputStream(destination.fileDescriptor).use(write)
+                    null
+                } catch (e: Exception) {
+                    e.message ?: "Could not create the PDF"
+                }
+                main.post {
+                    when {
+                        cancelled.get() -> callback?.onWriteCancelled()
+                        failure != null -> callback?.onWriteFailed(failure)
+                        else -> callback?.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                    }
+                }
+            }, "print-pdf").start()
         }
+
+        private val main = Handler(Looper.getMainLooper())
     }
 }

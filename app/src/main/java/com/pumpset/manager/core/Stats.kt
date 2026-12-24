@@ -2,6 +2,7 @@ package com.pumpset.manager.core
 
 import com.pumpset.manager.data.Bill
 import com.pumpset.manager.data.Customer
+import com.pumpset.manager.data.Expense
 import com.pumpset.manager.data.Payment
 import com.pumpset.manager.data.PumpSession
 import com.pumpset.manager.data.Snapshot
@@ -46,27 +47,40 @@ object Stats {
         val paymentsBy = snapshot.payments.groupBy { it.customerId }
         val expensesBy = snapshot.expenses.filter { it.customerId != null }.groupBy { it.customerId }
         return snapshot.customers.map { c ->
-            val sessions = sessionsBy[c.id].orEmpty()
-            val payments = paymentsBy[c.id].orEmpty()
-            val days = sessions.map { DateFmt.localDate(it.startAt, zone) }.toSet().size
-            val last = maxOf(
-                sessions.maxOfOrNull { it.endAt ?: it.startAt } ?: 0L,
-                payments.maxOfOrNull { it.paidAt } ?: 0L,
-                c.updatedAt,
-            )
-            CustomerStats(
-                customer = c,
-                totals = sessions.totals(),
-                workingDays = days,
-                received = payments.sumOf { it.amountPaise },
-                customerExpenses = expensesBy[c.id].orEmpty().sumOf { it.amountPaise },
-                lastActivityAt = last,
-            )
+            statsOf(c, sessionsBy[c.id].orEmpty(), paymentsBy[c.id].orEmpty(), expensesBy[c.id].orEmpty(), zone)
         }
     }
 
-    fun customerStats(snapshot: Snapshot, customerId: Long): CustomerStats? =
-        customerStats(snapshot).firstOrNull { it.customer.id == customerId }
+    /** One customer's figures; looks only at that customer's rows instead of building the list for everybody. */
+    fun customerStats(snapshot: Snapshot, customerId: Long): CustomerStats? {
+        val c = snapshot.customer(customerId) ?: return null
+        return statsOf(
+            c,
+            snapshot.completedSessions.filter { it.customerId == customerId },
+            snapshot.payments.filter { it.customerId == customerId },
+            snapshot.expenses.filter { it.customerId == customerId },
+            ZoneId.systemDefault(),
+        )
+    }
+
+    private fun statsOf(
+        c: Customer, sessions: List<PumpSession>, payments: List<Payment>, expenses: List<Expense>, zone: ZoneId,
+    ): CustomerStats {
+        val days = sessions.map { DateFmt.localDate(it.startAt, zone) }.toSet().size
+        val last = maxOf(
+            sessions.maxOfOrNull { it.endAt ?: it.startAt } ?: 0L,
+            payments.maxOfOrNull { it.paidAt } ?: 0L,
+            c.updatedAt,
+        )
+        return CustomerStats(
+            customer = c,
+            totals = sessions.totals(),
+            workingDays = days,
+            received = payments.sumOf { it.amountPaise },
+            customerExpenses = expenses.sumOf { it.amountPaise },
+            lastActivityAt = last,
+        )
+    }
 
     /** Paid amount of a bill = payments recorded against that bill (explicitly linked only). */
     fun billPaid(bill: Bill, payments: List<Payment>): Long =

@@ -21,7 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -38,10 +39,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import android.os.SystemClock
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.pumpset.manager.core.AnchoredClock
 import com.pumpset.manager.core.DateFmt
 import com.pumpset.manager.core.Money
 import com.pumpset.manager.core.TimeCalc
+import com.pumpset.manager.data.PumpSession
 import com.pumpset.manager.data.Repository
+import com.pumpset.manager.data.SessionStatus
 import com.pumpset.manager.data.Snapshot
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
@@ -60,24 +69,97 @@ import io.github.neoruaa.glasmio.ui.GlasmioPopUpButton
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
 import io.github.neoruaa.glasmio.ui.GlasmioTextField
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 // ---- app state access ----------------------------------------------------------------------------------
 
+/** Up to this many rows a derived value is computed inline (faster than a thread hop); above it, on a background thread. */
+private const val INLINE_ROWS = 600
+
+/**
+ * A value derived from the data (statistics, charts, a report). Small databases compute it right in the first frame;
+ * a big one computes it on [Dispatchers.Default] so scrolling and taps never wait for it, and until the new result is
+ * ready the previous one stays on screen (null only before the very first result).
+ */
 @Composable
-fun rememberSnapshot(): State<Snapshot> = LocalContainer.current.repo.snapshot.collectAsState()
+fun <T : Any> rememberDerived(snapshot: Snapshot, key: Any? = null, compute: (Snapshot) -> T): T? {
+    if (snapshot.rowCount <= INLINE_ROWS) return remember(snapshot, key) { compute(snapshot) }
+    val state = produceState<T?>(null, snapshot, key) { value = withContext(Dispatchers.Default) { compute(snapshot) } }
+    return state.value
+}
+
+/** The whole database snapshot; collection stops while the app is in the background. */
+@Composable
+fun rememberSnapshot(): State<Snapshot> = LocalContainer.current.repo.snapshot.collectAsStateWithLifecycle()
 
 @Composable
 fun rememberRepo(): Repository = LocalContainer.current.repo
 
-/** Wall-clock time that ticks on every [intervalMs] boundary (used by the live clock and the pump timer). */
+/**
+ * Wall-clock time that ticks on every [intervalMs] boundary (the live clock and the pump timer).
+ *
+ * It only runs while the screen is RESUMED, so a pump left running in the background costs no CPU
+ * wake-ups, and it is re-anchored on every resume ([AnchoredClock]). With [enabled] = false (for a
+ * paused timer, say) it just holds the current time and never wakes up.
+ */
 @Composable
-fun rememberNow(intervalMs: Long = 1000L): State<Long> = produceState(System.currentTimeMillis(), intervalMs) {
-    while (true) {
-        val now = System.currentTimeMillis()
-        value = now
-        delay(intervalMs - now % intervalMs + 5)
+fun rememberNow(intervalMs: Long = 1000L, enabled: Boolean = true): State<Long> {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return produceState(System.currentTimeMillis(), intervalMs, enabled, lifecycle) {
+        if (!enabled) {
+            value = System.currentTimeMillis()
+            return@produceState
+        }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val clock = AnchoredClock(System::currentTimeMillis, SystemClock::elapsedRealtime)
+            while (true) {
+                val now = clock.now()
+                value = now
+                delay(AnchoredClock.delayToNextTick(now, intervalMs))
+            }
+        }
     }
+}
+
+/** Today as an epoch day. Only changes at midnight, so reading it does not recompose a screen every minute. */
+@Composable
+fun rememberToday(): State<Long> {
+    val minute = rememberNow(60_000L)
+    return remember { derivedStateOf { DateFmt.epochDay(minute.value) } }
+}
+
+/**
+ * The pump timer text. The clock is read inside this function, so only this one Text is redrawn
+ * every second, not the card around it. A paused timer does not tick at all.
+ */
+@Composable
+fun SessionClockText(session: PumpSession, style: TextStyle, modifier: Modifier = Modifier, textAlign: TextAlign? = null) {
+    val now by rememberNow(1000L, enabled = session.status == SessionStatus.RUNNING)
+    Text(
+        TimeCalc.clock(session.runningMs(now)),
+        style = style.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold,
+        color = LocalGlassColors.current.content, textAlign = textAlign, modifier = modifier,
+    )
+}
+
+/** The Dashboard clock; same isolation as [SessionClockText]. */
+@Composable
+fun WallClockText(style: TextStyle, modifier: Modifier = Modifier) {
+    val now by rememberNow(1000L)
+    Text(
+        DateFmt.clockSeconds(now),
+        style = style.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold,
+        color = LocalGlassColors.current.content, modifier = modifier,
+    )
+}
+
+/** The long date under the Dashboard clock; ticks once a minute and only repaints when the text changes. */
+@Composable
+fun WallDateText() {
+    val minute by rememberNow(60_000L)
+    MutedText(DateFmt.longDate(minute))
 }
 
 // ---- palette -----------------------------------------------------------------------------------------------

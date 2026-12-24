@@ -3,20 +3,16 @@ package com.pumpset.manager.ui.screens
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -65,15 +61,10 @@ fun AboutScreen(nav: Navigator, bottomPad: Dp) {
         item(key = "logo") {
             Panel(spacing = 10.dp, padding = 22.dp) {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Box(
-                        Modifier.size(132.dp).clip(RoundedCornerShape(30.dp)).background(Color.White),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Image(
-                            painterResource(R.drawable.logo_pumpset), "PumpSet Manager Pro logo",
-                            Modifier.size(120.dp), contentScale = ContentScale.Fit,
-                        )
-                    }
+                    Image(
+                        painterResource(R.drawable.ic_logo_mark), "PumpSet Manager Pro logo",
+                        Modifier.size(120.dp), contentScale = ContentScale.Fit,
+                    )
                 }
                 Text(
                     "PumpSet Manager Pro", style = IosTypography.title2, fontWeight = FontWeight.Bold,

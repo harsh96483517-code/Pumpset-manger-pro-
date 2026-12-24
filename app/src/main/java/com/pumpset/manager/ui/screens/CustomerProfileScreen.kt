@@ -90,6 +90,8 @@ fun CustomerProfileScreen(nav: Navigator, customerId: Long, bottomPad: Dp) {
     var deletePayment by remember { mutableStateOf<Long?>(null) }
     var deleteExpense by remember { mutableStateOf<Long?>(null) }
     val query = remember(customerId) { ReportQuery(ReportKind.MONTHLY, customerId) }
+    // Only built while the Reports tab of the profile is open.
+    val customerReport = rememberReport(query, snapshot, enabled = section !in 0..4)
 
     val sessions = remember(snapshot, customerId) {
         snapshot.completedSessions.filter { it.customerId == customerId }.sortedByDescending { it.startAt }
@@ -266,7 +268,7 @@ fun CustomerProfileScreen(nav: Navigator, customerId: Long, bottomPad: Dp) {
                     listOf(ReportKind.WEEKLY, ReportKind.MONTHLY, ReportKind.YEARLY, ReportKind.CUSTOM, ReportKind.PAYMENT, ReportKind.EXPENSE),
                     showCustomerFilter = false,
                 )
-                reportContent(query.build(snapshot), snapshot.owner, "cust")
+                if (customerReport != null) reportContent(customerReport, snapshot.owner, "cust")
             }
         }
     }

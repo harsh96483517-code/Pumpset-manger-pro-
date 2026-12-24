@@ -14,12 +14,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pumpset.manager.core.Litres
 import com.pumpset.manager.core.Money
+import com.pumpset.manager.core.PerfLevel
+import com.pumpset.manager.core.PerformanceMode
 import com.pumpset.manager.core.Phone
 import com.pumpset.manager.data.OilMode
 import com.pumpset.manager.data.ThemeMode
 import com.pumpset.manager.ui.Bg
 import com.pumpset.manager.ui.ConfirmDialog
 import com.pumpset.manager.ui.FormField
+import com.pumpset.manager.ui.LocalContainer
 import com.pumpset.manager.ui.MoneyField
 import com.pumpset.manager.ui.MutedText
 import com.pumpset.manager.ui.Navigator
@@ -35,6 +38,7 @@ import com.pumpset.manager.ui.SoftButton
 import com.pumpset.manager.ui.SwitchRow
 import com.pumpset.manager.ui.cleanDecimal
 import com.pumpset.manager.ui.launchOp
+import com.pumpset.manager.ui.rememberPerfState
 import com.pumpset.manager.ui.rememberRepo
 import com.pumpset.manager.ui.rememberSnapshot
 
@@ -45,6 +49,8 @@ fun SettingsScreen(nav: Navigator, bottomPad: Dp) {
     val scope = rememberCoroutineScope()
     val owner = snapshot.owner
     val s = snapshot.settings
+    val perf by rememberPerfState()
+    val perfController = LocalContainer.current.perf
 
     var name by rememberSaveable { mutableStateOf(owner.name) }
     var business by rememberSaveable { mutableStateOf(owner.businessName) }
@@ -159,6 +165,28 @@ fun SettingsScreen(nav: Navigator, bottomPad: Dp) {
             }
         }
 
+        item(key = "perf-label") { SectionLabel("Performance") }
+        item(key = "perf") {
+            Panel(spacing = 10.dp) {
+                PickerField(
+                    "Visual quality", perf.mode, PerformanceMode.entries.toList(), { perfController.setMode(it) },
+                    { if (it == PerformanceMode.AUTO) "Auto (${perf.autoLevel.label})" else it.label },
+                )
+                MutedText(
+                    when (perf.mode) {
+                        PerformanceMode.AUTO -> {
+                            val gb = (perf.device.totalRamMb + 512L) / 1024L
+                            "Chosen for this phone: ${perf.autoLevel.label} ($gb GB memory${if (perf.device.powerSave) ", battery saver on" else ""})."
+                        }
+                        PerformanceMode.HIGH -> levelHint(PerfLevel.HIGH)
+                        PerformanceMode.BALANCED -> levelHint(PerfLevel.BALANCED)
+                        PerformanceMode.PERFORMANCE -> levelHint(PerfLevel.PERFORMANCE)
+                    },
+                )
+                MutedText("It only changes how the app looks and animates. Your data is never affected. It applies at once on this phone and is not part of a backup.")
+            }
+        }
+
         item(key = "data-label") { SectionLabel("Data") }
         item(key = "data") {
             Panel(spacing = 10.dp) {
@@ -168,4 +196,10 @@ fun SettingsScreen(nav: Navigator, bottomPad: Dp) {
             }
         }
     }
+}
+
+private fun levelHint(level: PerfLevel): String = when (level) {
+    PerfLevel.HIGH -> "Full Liquid Glass: refraction, blur, moving wallpaper and animated bubbles. Best on fast phones; uses the most battery."
+    PerfLevel.BALANCED -> "Blurred glass without the refraction effect, lighter animation and a still wallpaper. A good middle for most phones."
+    PerfLevel.PERFORMANCE -> "Solid panels, no blur and no background animation, and lighter wallpaper images. Smoothest on older and low-memory phones."
 }
