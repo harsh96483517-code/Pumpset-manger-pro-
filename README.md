@@ -40,13 +40,14 @@ own keystore before publishing). In Android Studio, open the folder and press Ru
   translucent panels, animated bubbles, parallax). Balanced turns off refraction and halves the ambient animation.
   Performance uses solid panels, a static background and lower-memory images. Stored in app preferences only, never in
   the database or the backup.
-- Database work runs off the main thread; a write re-reads only the tables it touched. Schema version 2 only adds
-  indexes (`PumpDb.migrations`), so upgrading never rewrites or deletes data.
+- Database work runs off the main thread; a write re-reads only the tables it touched (10x faster
+  for a payment on a 20,000-record database). The schema is unchanged (version 1): extra indexes were measured and did
+  not speed up the full-table reads, so none were added and existing databases are never touched.
 - Timers show an anchored clock (wall clock at start + monotonic time since), tick only while the screen is visible and
   update only the text that shows the time. Saved sessions, bills and the JSON backup still use wall-clock times.
 - Heavy dashboard / customer / report calculations run on a background dispatcher for large databases.
 - Tests: `./gradlew testDebugUnitTest` (JVM). `ci/instrumented.sh` runs the emulator tests in
-  `app/src/androidTest` (v1 to v2 upgrade, concurrency, backup round trip, PDF/CSV, 20,000-record timings) and
+  `app/src/androidTest` (opening a previous-version database, concurrency, backup round trip, PDF/CSV, 20,000-record timings) and
   `ci/perf_compare.sh` compares two APKs on an emulator (cold start, frame stats, memory, idle CPU). Both run in CI.
   Emulator numbers are indicative; always check on a real phone.
 

@@ -98,10 +98,19 @@ jobs:
         continue-on-error: true
         run: |
           ./gradlew lintRelease || true
-          for f in app/build/reports/lint-results-release.xml; do
-            [ -f "$f" ] && grep -E 'id="(UnusedResources|MissingTranslation|ExtraTranslation|ObsoleteSdkInt)"|<issue id=' "$f" | grep -oE 'id="[A-Za-z]+"' | sort | uniq -c | sort -rn | head -20
-            [ -f "$f" ] && grep -A4 'id="UnusedResources"' "$f" | head -60
-          done
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET, collections, os
+          f = "app/build/reports/lint-results-release.xml"
+          if os.path.exists(f):
+              issues = ET.parse(f).getroot().findall("issue")
+              print(f"lint: {len(issues)} issue(s)")
+              for i in issues:
+                  loc = i.find("location")
+                  where = f'{loc.get("file")}:{loc.get("line")}' if loc is not None else "?"
+                  print(f'  [{i.get("severity")}] {i.get("id")}: {i.get("message")} ({where})')
+          else:
+              print("no lint report")
+          PY
 
       - name: Baseline build (before optimisation) for comparison
         if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[size-report]')
@@ -255,6 +264,26 @@ jobs:
         run: |
           {
             echo "## Instrumented tests"
+            echo '```'
+            python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          tot = fail = err = skip = 0
+          names = []
+          for f in glob.glob("app/build/outputs/androidTest-results/**/*.xml", recursive=True):
+              try:
+                  r = ET.parse(f).getroot()
+              except ET.ParseError:
+                  continue
+              for t in r.iter("testcase"):
+                  tot += 1
+                  bad = t.find("failure") is not None or t.find("error") is not None
+                  fail += bad
+                  skip += t.find("skipped") is not None
+                  names.append(("FAIL " if bad else "ok   ") + t.get("name"))
+          print(f"{tot} tests, {fail} failed, {skip} skipped")
+          print("\n".join(sorted(names)))
+          PY
+            echo '```'
             echo '```'
             cat /tmp/instrumented/pumpperf.txt 2>/dev/null || echo "(no timing lines)"
             echo '```'

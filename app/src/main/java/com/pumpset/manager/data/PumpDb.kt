@@ -11,8 +11,8 @@ import com.pumpset.manager.R
  * under the new version number. A new install runs schema_v1.sql and then every migration; an existing install runs only
  * the migrations it has not seen, inside SQLite's own upgrade transaction, so an interrupted upgrade changes nothing.
  *
- *  - v2: indexes only (no table or column changes, no data touched): the sort orders of the snapshot queries and the
- *    foreign key of expense.customer_id (needed when a customer is deleted).
+ * The schema is still version 1: the performance work measured extra indexes on a 20,000-record database and they did
+ * not make the snapshot reads faster (every read is a full-table scan), so none were added.
  */
 class PumpDb(context: Context, name: String = NAME) : SQLiteOpenHelper(context.applicationContext, name, null, VERSION) {
     private val appContext = context.applicationContext
@@ -44,15 +44,9 @@ class PumpDb(context: Context, name: String = NAME) : SQLiteOpenHelper(context.a
 
     companion object {
         const val NAME = "pumpset_manager.db"
-        const val VERSION = 2
+        const val VERSION = 1
 
         /** version -> statements that bring a database from (version - 1) to version. */
-        internal val migrations: Map<Int, List<String>> = mapOf(
-            2 to listOf(
-                "CREATE INDEX IF NOT EXISTS idx_payment_paid ON payment (paid_at)",
-                "CREATE INDEX IF NOT EXISTS idx_bill_start ON bill (start_at)",
-                "CREATE INDEX IF NOT EXISTS idx_expense_customer ON expense (customer_id)",
-            ),
-        )
+        internal val migrations: Map<Int, List<String>> = emptyMap()
     }
 }

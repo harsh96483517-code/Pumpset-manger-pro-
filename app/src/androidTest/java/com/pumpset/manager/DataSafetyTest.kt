@@ -64,16 +64,14 @@ class DataSafetyTest {
 
     private fun <T> ok(o: Outcome<T>): T = (o as? Outcome.Ok)?.value ?: error("expected Ok but was $o")
 
-    // ---- schema upgrade ---------------------------------------------------------------------------------------
+    // ---- schema ------------------------------------------------------------------------------------------------
 
-    private fun indexNames(db: SQLiteDatabase): Set<String> =
-        db.rawQuery("SELECT name FROM sqlite_master WHERE type = 'index'", null).use { c ->
-            buildSet { while (c.moveToNext()) add(c.getString(0)) }
+    private fun schemaOf(db: SQLiteDatabase): List<String> =
+        db.rawQuery("SELECT type || ' ' || name || ' ' || IFNULL(sql, '') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name", null).use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(0)) }
         }
 
-    private val v2Indexes = setOf("idx_payment_paid", "idx_bill_start", "idx_expense_customer")
-
-    @Test fun upgradeFromVersion1KeepsEveryRowAndAddsOnlyIndexes() {
+    @Test fun aDatabaseFromThePreviousVersionOpensUnchangedAndKeepsEveryRow() {
         val name = newName()
         val file = ctx.getDatabasePath(name).also { it.parentFile?.mkdirs() }
         // 1) a database exactly as the previous app version created it
@@ -92,13 +90,14 @@ class DataSafetyTest {
         raw.insertOrThrow("bill", null, bill.toValues())
         raw.insertOrThrow("payment", null, payment.toValues())
         raw.insertOrThrow("expense", null, expense.toValues())
-        assertTrue("v1 must not have the new indexes", indexNames(raw).intersect(v2Indexes).isEmpty())
+        val schemaBefore = schemaOf(raw)
         raw.close()
 
-        // 2) the new app version opens it
+        // 2) the new app version opens it: same version number, same schema, nothing rewritten
         val db = PumpDb(ctx, name).writableDatabase
-        assertEquals(PumpDb.VERSION, db.version)
-        assertEquals(v2Indexes, indexNames(db).intersect(v2Indexes))
+        assertEquals(1, db.version)
+        assertEquals(1, PumpDb.VERSION)
+        assertEquals(schemaBefore, schemaOf(db))
         db.rawQuery("PRAGMA integrity_check", null).use { c -> c.moveToFirst(); assertEquals("ok", c.getString(0)) }
         db.rawQuery("PRAGMA foreign_key_check", null).use { c -> assertEquals(0, c.count) }
         for (t in listOf("customer", "pump_session", "bill", "payment", "expense")) {
@@ -117,11 +116,16 @@ class DataSafetyTest {
         assertEquals(listOf(expense), s.expenses)
     }
 
-    @Test fun aNewInstallGetsTheSameSchemaAsAnUpgrade() {
-        val db = PumpDb(ctx, newName()).writableDatabase
-        assertEquals(PumpDb.VERSION, db.version)
-        assertEquals(v2Indexes, indexNames(db).intersect(v2Indexes))
-        assertTrue("idx_one_active_session" in indexNames(db))
+    @Test fun aNewInstallGetsExactlyTheVersion1Schema() {
+        val fresh = PumpDb(ctx, newName()).writableDatabase
+        val file = ctx.getDatabasePath(newName()).also { it.parentFile?.mkdirs() }
+        val reference = SQLiteDatabase.openOrCreateDatabase(file, null)
+        val script = ctx.resources.openRawResource(R.raw.schema_v1).bufferedReader().use { it.readText() }
+        SqlScript.split(script).forEach { reference.execSQL(it) }
+        assertEquals(1, fresh.version)
+        assertEquals(schemaOf(reference), schemaOf(fresh))
+        assertTrue("an active-session guard must exist", schemaOf(fresh).any { "idx_one_active_session" in it })
+        reference.close()
     }
 
     // ---- workload ---------------------------------------------------------------------------------------------
@@ -370,13 +374,8 @@ class DataSafetyTest {
         val s = repo.snapshot.value
         perf("database: ${s.customers.size} customers, ${s.sessions.size} pump records, ${s.bills.size} bills, ${s.payments.size} payments, ${s.expenses.size} expenses")
 
-        val fullWithIndexes = medianMs { runBlocking { repo.readFullSnapshotForTest() } }
-        v2Indexes.forEach { db.execSQL("DROP INDEX IF EXISTS $it") }
-        val fullWithoutIndexes = medianMs { runBlocking { repo.readFullSnapshotForTest() } }
-        db.execSQL("CREATE INDEX idx_payment_paid ON payment (paid_at)")
-        db.execSQL("CREATE INDEX idx_bill_start ON bill (start_at)")
-        db.execSQL("CREATE INDEX idx_expense_customer ON expense (customer_id)")
-        perf("full snapshot read: %.1f ms with the v2 indexes, %.1f ms without them".format(fullWithIndexes, fullWithoutIndexes))
+        val full = medianMs { runBlocking { repo.readFullSnapshotForTest() } }
+        perf("full snapshot read (what every write used to cost on top of its own work): %.1f ms".format(full))
 
         // one payment: what the app does now (write + reload the payment table only) vs what it did before (write + reload everything)
         val t = System.currentTimeMillis() - 5_000

@@ -2,8 +2,8 @@
 """
 Builds a realistic *version 1* PumpSet database (the format of the previous app release) for the performance
 comparison: 80 customers, 2,400 pump records with bills, ~1,400 payments, expenses, oil purchases and one pump that is
-running right now. Version 1 on purpose: the old app opens it as it is, the new app upgrades it (adds the v2 indexes),
-so both are measured on identical data and the upgrade path is exercised on a populated database.
+running right now. Version 1 on purpose: the old app and the new app open it as it is,
+so both are measured on identical data.
 
 Usage: python3 ci/make_seed_db.py <out.db>
 """
