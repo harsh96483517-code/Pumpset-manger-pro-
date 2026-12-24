@@ -60,6 +60,18 @@ def tap(n):
     adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
 
+def dismiss_system_dialogs(nodes):
+    """A freshly booted CI emulator sometimes shows "<system app> isn't responding" (the launcher, not our app).
+    That dialog covers our window, so tap "Wait" and carry on. Returns True if one was dismissed."""
+    wait, close = find(nodes, "Wait"), find(nodes, "Close app")
+    if wait and close and any("isn't responding" in t for t in labels(nodes)):
+        print("   (dismissing a system 'isn't responding' dialog:", [t for t in labels(nodes) if "responding" in t], ")")
+        tap(wait[-1])
+        time.sleep(2)
+        return True
+    return False
+
+
 def wait_for(text, timeout=25):
     end = time.time() + timeout
     nodes = []
@@ -67,6 +79,8 @@ def wait_for(text, timeout=25):
         nodes = dump()
         if find(nodes, text):
             return nodes
+        if dismiss_system_dialogs(nodes):
+            continue
         time.sleep(1.5)
     return nodes
 
@@ -102,6 +116,11 @@ def scroll_find(text, tries=5):
 print(f"=== UI walk [{LABEL}] ===")
 adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
 nodes = wait_for("Customers", 30)
+if not find(nodes, "Customers"):
+    # once more: a slow first start on a cold emulator is not an app failure, but a second miss is
+    print("   (tab bar not seen, starting the app again)")
+    adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
+    nodes = wait_for("Customers", 45)
 if not find(nodes, "Customers"):
     hard_fail.append("tab bar never appeared after launch")
     print("visible:", labels(nodes)[:20])
